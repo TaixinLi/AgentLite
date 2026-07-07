@@ -14,6 +14,7 @@ import requests
 from tqdm import tqdm
 from timingrecorders import TimingRecorder, TimedAction, TimedLLM, FIELDS
 from hotpotagents import WikiSearchAgent
+from ragconfig import RAGConfig
 
 
 from agentlite.actions import BaseAction, FinishAct, ThinkAct
@@ -24,12 +25,6 @@ from agentlite.llm.agent_llms import BaseLLM, get_llm_backend
 from agentlite.llm.LLMConfig import LLMConfig
 from agentlite.logging.terminal_logger import AgentLogger
 
-
-DEFAULT_RAG_INDEX_DIR = "/home/xuzm/data/ICCAD2026/rag_cag_algorithm/TurboRAG/emb_wiki_bz2_nomic"
-DEFAULT_RAG_EMBED_MODEL = "nomic-ai/nomic-embed-text-v1.5"
-DEFAULT_RAG_EMBEDDING_DIM = 256
-DEFAULT_RAG_DEVICE = "cpu"
-DEFAULT_RAG_TEXT_LOOKUP = "cache"
 
 
 def download_file(url, filename):
@@ -98,27 +93,16 @@ def f1_score(prediction, ground_truth):
     return f1, precision, recall
 
 
-def run_hotpot_qa_agent(
-    level="easy",
-    llm_name="gpt-3.5-turbo-16k-0613",
-    agent_arch="react",
-    PROMPT_DEBUG_FLAG=False,
-    search_mode="online",
-    rag_index_dir=DEFAULT_RAG_INDEX_DIR,
-    rag_top_k=5,
-    rag_strategy="cosine",
-    rag_embed_model=DEFAULT_RAG_EMBED_MODEL,
-    rag_embedding_dim=DEFAULT_RAG_EMBEDDING_DIM,
-    rag_cache_dir=None,
-    rag_device=DEFAULT_RAG_DEVICE,
-    rag_text_lookup=DEFAULT_RAG_TEXT_LOOKUP,
-    max_tasks=None,
-):
-def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_arch="react", num_tests=None, PROMPT_DEBUG_FLAG=False, TIMING_FLAG=False):
+def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_arch="react", search_mode="web", rag_config=None, num_tests=None, PROMPT_DEBUG_FLAG=False, TIMING_FLAG=False):
     """
     Test the WikiSearchAgent with a specified dataset level and LLM.
     """
 
+    # build the rag configuration
+    if search_mode == "rag":
+        with open(rag_config, "r") as f:
+            data = json.load(f)
+        rag_config = RAGConfig(**data)
     # build the search agent
     llm_config = LLMConfig({"llm_name": llm_name, "temperature": 0.0})
     # running xlam 
@@ -131,8 +115,7 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
                 "api_key": "EMPTY"
             }
         )
-    # running glm5.2 via siliconflow (OpenAI-compatible endpoint)
-    if llm_name in ["glm5.2", "glm-5.2"]:
+    if llm_name in ["glm-5.2"]:
         llm_config = LLMConfig(
             {
                 "llm_name": "zai-org/GLM-5.2",
@@ -142,26 +125,6 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
                 "max_tokens": 1024,
             }
         )
-        # GLM-5.2 is a chat model, but not in OPENAI_CHAT_MODELS, so route
-        # explicitly to LangchainChatModel instead of the default completion path.
-        from agentlite.llm.agent_llms import LangchainChatModel
-        llm = LangchainChatModel(llm_config)
-    else:
-        llm = get_llm_backend(llm_config)
-    agent = WikiSearchAgent(
-        llm=llm,
-        agent_arch=agent_arch,
-        PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG,
-        search_mode=search_mode,
-        rag_index_dir=rag_index_dir,
-        rag_top_k=rag_top_k,
-        rag_strategy=rag_strategy,
-        rag_embed_model=rag_embed_model,
-        rag_embedding_dim=rag_embedding_dim,
-        rag_cache_dir=rag_cache_dir,
-        rag_device=rag_device,
-        rag_text_lookup=rag_text_lookup,
-    )
     if llm_name in ["llama-3.2-3b-instruct", "qwen3.5-4b", "qwen3.5-35b-a3b"]:
         llm_config = LLMConfig(
             {
@@ -174,11 +137,11 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
     if TIMING_FLAG:
         timing_recorder = TimingRecorder(llama_log_path="./llama.log")
         llm = TimedLLM(get_llm_backend(llm_config), timing_recorder)
-        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
+        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, search_mode=search_mode, rag_config=rag_config, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
         agent.actions = [TimedAction(action, timing_recorder) for action in agent.actions]
     else:
         llm = get_llm_backend(llm_config)
-        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
+        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, search_mode=search_mode, rag_config=rag_config, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
     # add several demo trajectories to the search agent for the HotPotQA benchmark
     hotpot_data = load_hotpot_qa_data(level)
     hotpot_data = hotpot_data.reset_index(drop=True)
@@ -188,9 +151,6 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
         (row["question"], row["answer"]) for _, row in hotpot_data.iterrows()
     ]
     f1_list, correct, results = [], 0, {}
-    if max_tasks is not None:
-        task_instructions = task_instructions[:max_tasks]
-    for test_task, answer in tqdm(task_instructions, desc="Processing"):
     os.makedirs("results", exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     result_path = f"results/{agent_arch}_{llm_name}_hotpotqa_result_{level}_{timestamp}.csv"
@@ -251,6 +211,19 @@ if __name__ == "__main__":
         help="agent reasoning type",
     )
     parser.add_argument(
+        "--search_mode",
+        type=str,
+        choices=["web", "rag"],
+        default="web",
+        help="Use online Wikipedia API or local RAG retrieval.",
+    )
+    parser.add_argument(
+        "--rag_config",
+        type=str,
+        default=None,
+        help="Path to a JSON file containing local RAG configuration.",
+    )
+    parser.add_argument(
         "--num_tests",
         type=int,
         default=None,
@@ -266,87 +239,9 @@ if __name__ == "__main__":
         action='store_true',
         help="debug flag",
     )
-    parser.add_argument(
-        "--search_mode",
-        type=str,
-        choices=["online", "rag"],
-        default="rag",
-        help="Use online Wikipedia API or local RAG retrieval.",
-    )
-    parser.add_argument(
-        "--rag_index_dir",
-        type=str,
-        default=DEFAULT_RAG_INDEX_DIR,
-        help="Directory containing the local Wikipedia vector cache.",
-    )
-    parser.add_argument(
-        "--rag_top_k",
-        type=int,
-        default=5,
-        help="Number of local Wikipedia chunks returned to the LLM per search.",
-    )
-    parser.add_argument(
-        "--rag_strategy",
-        type=str,
-        default="cosine",
-        help="Local retrieval strategy. Currently supports: cosine.",
-    )
-    parser.add_argument(
-        "--rag_embed_model",
-        type=str,
-        default=DEFAULT_RAG_EMBED_MODEL,
-        help="Embedding model used for query encoding.",
-    )
-    parser.add_argument(
-        "--rag_embedding_dim",
-        type=int,
-        default=DEFAULT_RAG_EMBEDDING_DIM,
-        help="Embedding dimension used by the local index.",
-    )
-    parser.add_argument(
-        "--rag_cache_dir",
-        type=str,
-        default=None,
-        help="Optional local cache directory for embedding models.",
-    )
-    parser.add_argument(
-        "--rag_device",
-        type=str,
-        default=DEFAULT_RAG_DEVICE,
-        help="Torch device used for local RAG vectors and query embeddings.",
-    )
-    parser.add_argument(
-        "--rag_text_lookup",
-        type=str,
-        choices=["cache", "shards"],
-        default=DEFAULT_RAG_TEXT_LOOKUP,
-        help="Load retrieved text from the full text cache or by scanning shards.",
-    )
-    parser.add_argument(
-        "--max_tasks",
-        type=int,
-        default=None,
-        help="If set, only run the first N tasks (smoke test). None = full dataset.",
-    )
     args = parser.parse_args()
 
-    f1, acc = run_hotpot_qa_agent(
-        level=args.level,
-        llm_name=args.llm,
-        agent_arch=args.agent_arch,
-        PROMPT_DEBUG_FLAG=args.debug,
-        search_mode=args.search_mode,
-        rag_index_dir=args.rag_index_dir,
-        rag_top_k=args.rag_top_k,
-        rag_strategy=args.rag_strategy,
-        rag_embed_model=args.rag_embed_model,
-        rag_embedding_dim=args.rag_embedding_dim,
-        rag_cache_dir=args.rag_cache_dir,
-        rag_device=args.rag_device,
-        rag_text_lookup=args.rag_text_lookup,
-        max_tasks=args.max_tasks,
-    )
-    f1, acc = run_hotpot_qa_agent(level=args.level, llm_name=args.llm, agent_arch=args.agent_arch, num_tests=args.num_tests, PROMPT_DEBUG_FLAG=args.debug, TIMING_FLAG=args.timing)
+    f1, acc = run_hotpot_qa_agent(level=args.level, llm_name=args.llm, agent_arch=args.agent_arch, search_mode=args.search_mode, rag_config=args.rag_config, num_tests=args.num_tests, PROMPT_DEBUG_FLAG=args.debug, TIMING_FLAG=args.timing)
     print(
         f"{'+'*100}\nLLM model: {args.llm}, Dataset: {args.level}, Result: F1-Score = {f1:.4f}, Accuracy = {acc:.4f}"
     )

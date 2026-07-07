@@ -1,7 +1,7 @@
 import json
+from typing import Dict, List, Optional, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
 
 
 @dataclass
@@ -12,7 +12,6 @@ class RetrievalResult:
     metadata: Dict[str, str]
 
 
-#具体的检索方法，ivf/hnsw/enns/encoder
 class RetrievalStrategy:
     name = "base"
 
@@ -46,37 +45,30 @@ def build_strategy(name: str) -> RetrievalStrategy:
     raise ValueError(f"Unsupported retrieval strategy: {name}")
 
 
-class LocalWikipediaRetriever:
-    """Local Wikipedia retriever backed by precomputed embeddings.
-
-    The default on-disk format matches the TurboRAG builder outputs:
-    - codex_vector_cache_float16.pt: {"node_ids": [...], "embs": tensor}
-    - codex_node_text_cache.pt: {node_id: text}
-    - codex_node_metadata.jsonl: one metadata dict per node
-
-    Retrieval is strategy-based so cosine can later be swapped for FAISS/HNSW
-    or two-stage retrieval without touching AgentLite actions.
+class Retriever:
+    """
+    Local Wikipedia retriever backed by precomputed embeddings.
     """
 
     def __init__(
         self,
-        index_dir: str,
+        index_path: str,
+        embed_model: str,
+        embed_dim: int,
+        retrieve_method: str,
+        context_mode: str,
         top_k: int,
-        strategy: str,
-        embed_model_name: str,
-        embedding_dim: int,
         device: str,
-        text_lookup: str,
-        cache_dir: Optional[str] = None,
+        cache_path: Optional[str] = None,
     ) -> None:
-        self.index_dir = Path(index_dir)
+        self.index_dir = Path(index_path)
+        self.strategy = build_strategy(retrieve_method)
+        self.embed_model_name = embed_model
+        self.embedding_dim = int(embed_dim)
+        self.cache_dir = cache_path
         self.top_k = int(top_k)
-        self.strategy = build_strategy(strategy)
-        self.embed_model_name = embed_model_name
-        self.embedding_dim = int(embedding_dim)
-        self.cache_dir = cache_dir
         self.device = device
-        self.text_lookup = text_lookup
+        self.text_lookup = context_mode
 
         self._torch = None
         self._embedder = None
