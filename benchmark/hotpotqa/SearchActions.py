@@ -73,7 +73,16 @@ class WikipediaSearch(BaseAction):
             return self.retriever.format_results(query, top_k=self.rag_top_k)
 
         search_results = wikipedia.search(query)
+        try:
+            search_results = wikipedia.search(query, results=1)
+        except Exception as e:
+            return f"Error occurred while searching: {e}"
+
         if not search_results:
             return "No results found."
-        article = wikipedia.page(search_results[0])
-        return article.summary
+        # modified
+        try:
+            article = wikipedia.page(search_results[0], auto_suggest=False)
+            return article.summary
+        except Exception as e:
+            return f"No valid Wikipedia page found for query: {query}. Search results: {search_results}"
