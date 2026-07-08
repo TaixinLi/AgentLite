@@ -20,7 +20,7 @@ def parse_args():
     parser.add_argument("--persist_dir", type=str, default=DEFAULT_PERSIST_DIR)
     parser.add_argument("--embed_model_name", type=str, default=DEFAULT_EMBED_MODEL)
     parser.add_argument("--embedding_dim", type=int, default=DEFAULT_EMBEDDING_DIM)
-    parser.add_argument("--cache_dir", type=str, default=None)
+    parser.add_argument("--cache_dir", type=str, default="/home/xuzm/data/huggingface/hub/models--BAAI--bge-base-en-v1.5/snapshots/a5beb1e3e68b9ab74eb54cfd186867f64f240e1a", help="Local model dir for the embedding model (HF hub snapshot path). Defaults to bge-base-en-v1.5.")
     parser.add_argument("--batch_size", type=int, default=256)
     parser.add_argument("--encode_batch_size", type=int, default=None)
     parser.add_argument("--max_files", type=int, default=None)
@@ -129,7 +129,9 @@ class SentenceTransformerEmbedder:
             cache_folder=cache_dir,
         )
         if hasattr(self.model, "max_seq_length"):
-            self.model.max_seq_length = 8192
+            # nomic supports 8192; BGE/BERT embedders cap at 512 position embeddings.
+            normalized = model_name.lower()
+            self.model.max_seq_length = 8192 if "nomic" in normalized else 512
 
     def encode_documents(self, texts: List[str]):
         normalized_name = self.model_name.lower()

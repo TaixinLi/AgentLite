@@ -120,7 +120,9 @@ class Retriever:
             cache_folder=self.cache_dir,
         )
         if hasattr(model, "max_seq_length"):
-            model.max_seq_length = 8192
+            # nomic supports 8192; BGE/BERT embedders cap at 512 position embeddings.
+            normalized = self.embed_model_name.lower()
+            model.max_seq_length = 8192 if "nomic" in normalized else 512
         self._embedder = (model, torch, F)
         return self._embedder
 
