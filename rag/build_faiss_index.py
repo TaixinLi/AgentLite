@@ -80,21 +80,21 @@ def main():
         idx = build_ivf(embs, args.nlist)
         faiss.write_index(idx, str(out_dir / "ivf.index"))
         meta["methods"]["ivf"] = {"nlist": args.nlist}
-        print(f"  -> {out_dir/ivf.index}")
+        print(f"  -> {out_dir / 'ivf.index'}")
 
     if "ivfpq" in args.methods:
         print(f"Building IVFPQ (nlist={args.nlist}, m={args.m}, nbits={args.nbits}) ...")
         idx = build_ivfpq(embs, args.nlist, args.m, args.nbits)
         faiss.write_index(idx, str(out_dir / "ivfpq.index"))
         meta["methods"]["ivfpq"] = {"nlist": args.nlist, "m": args.m, "nbits": args.nbits}
-        print(f"  -> {out_dir/ivfpq.index}")
+        print(f"  -> {out_dir / 'ivfpq.index'}")
 
     if "hnsw" in args.methods:
         print(f"Building HNSW (M={args.M}, ef_construction={args.ef_construction}) ...")
         idx = build_hnsw(embs, args.M, args.ef_construction)
         faiss.write_index(idx, str(out_dir / "hnsw.index"))
         meta["methods"]["hnsw"] = {"M": args.M, "ef_construction": args.ef_construction}
-        print(f"  -> {out_dir/hnsw.index}")
+        print(f"  -> {out_dir / 'hnsw.index'}")
 
     with open(out_dir / "meta.json", "w") as f:
         json.dump(meta, f, indent=2)

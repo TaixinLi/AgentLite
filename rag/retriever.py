@@ -46,6 +46,7 @@ class FaissStrategy(RetrievalStrategy):
 
     def retrieve(self, query_embedding, document_embeddings, top_k: int):
         import numpy as np
+        import faiss
         q = query_embedding
         if hasattr(q, "cpu"):
             q = q.cpu().numpy()
