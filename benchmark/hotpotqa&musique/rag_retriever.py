@@ -151,6 +151,15 @@ class Retriever:
             if embeddings.shape[1] > self.embedding_dim:
                 embeddings = embeddings[:, : self.embedding_dim]
             return F.normalize(embeddings, p=2, dim=1).to(self.device)
+        if "bge-" in normalized_name:
+            texts = [f"Represent this sentence for searching relevant passages: {query}"]
+            embeddings = model.encode(texts, convert_to_tensor=True, show_progress_bar=False)
+            if embeddings.ndim == 1:
+                embeddings = embeddings.unsqueeze(0)
+            embeddings = embeddings.to(torch.float32)
+            if embeddings.shape[1] > self.embedding_dim:
+                embeddings = embeddings[:, : self.embedding_dim]
+            return F.normalize(embeddings, p=2, dim=1).to(self.device)
         raise ValueError(f"Unsupported embedding model: {self.embed_model_name}")
 
     def _load_metadata(self) -> Dict[str, Dict[str, str]]:

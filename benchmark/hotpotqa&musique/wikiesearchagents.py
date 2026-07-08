@@ -1,4 +1,5 @@
-from SearchActions import WikipediaSearch
+from searchactions import WikipediaSearch
+from ragconfig import RAGConfig
 
 from agentlite.actions import BaseAction, FinishAct, ThinkAct, PlanAct
 from agentlite.actions.InnerActions import INNER_ACT_KEY
@@ -13,7 +14,7 @@ class WikiSearchAgent(BaseAgent):
     Agent to search Wikipedia content and answer questions.
     """
 
-    def __init__(self, llm: BaseLLM, agent_arch: str = "react", PROMPT_DEBUG_FLAG=False):
+    def __init__(self, llm: BaseLLM, agent_arch: str = "react", search_mode: str = "web", rag_config: RAGConfig = None, PROMPT_DEBUG_FLAG=False):
         name = "wiki_search_agent"
         role = "Answer questions by searching Wikipedia content."
         constraint = "Generation should be simple and clear."
@@ -30,7 +31,7 @@ class WikiSearchAgent(BaseAgent):
             name=name,
             role=role,
             llm=llm,
-            actions=[WikipediaSearch()],
+            actions=[WikipediaSearch(mode=search_mode, rag_config=rag_config)],
             reasoning_type=reasoning_type,
             constraint=constraint,
             instruction=instruction, # common instruction will use default in agentlite.agent_prompts.prompt_utils.DEFAULT_PROMPT["agent_instruction"]
@@ -102,7 +103,7 @@ class WikiSearchAgent(BaseAgent):
         # 2. First search action and observation for Pavel Urysohn
         act_params2_1 = {"query": "Pavel Urysohn"}
         act2_2 = AgentAct(name=WikipediaSearch().action_name, params=act_params2_1)
-        obs2_2 = "Pavel Samuilovich Urysohn (February 3, 1898 â August 17, 1924) was a Soviet mathematician who is best known for his contributions in dimension theory."
+        obs2_2 = "Pavel Samuilovich Urysohn (February 3, 1898 – August 17, 1924) was a Soviet mathematician who is best known for his contributions in dimension theory."
 
         # 3. Second thought for searching Leonid Levin
         thought2_3 = "Pavel Urysohn is a mathematician. I need to search Leonid Levin next and find its type of work."
@@ -238,7 +239,7 @@ class WikiSearchAgent(BaseAgent):
         # 2. First search action and observation for Pavel Urysohn
         act_params2_1 = {"query": "Pavel Urysohn"}
         act2_2 = AgentAct(name=WikipediaSearch().action_name, params=act_params2_1)
-        obs2_2 = "Pavel Samuilovich Urysohn (February 3, 1898 â August 17, 1924) was a Soviet mathematician who is best known for his contributions in dimension theory."
+        obs2_2 = "Pavel Samuilovich Urysohn (February 3, 1898 – August 17, 1924) was a Soviet mathematician who is best known for his contributions in dimension theory."
 
         # 3. Second search action and observation for Leonid Levin
         act_params2_2 = {"query": "Leonid Levin"}
@@ -313,7 +314,7 @@ class WikiSearchAgent(BaseAgent):
         # 2. First search action and observation for Pavel Urysohn
         act_params2_1 = {"query": "Pavel Urysohn"}
         act2_2 = AgentAct(name=WikipediaSearch().action_name, params=act_params2_1)
-        obs2_2 = "Pavel Samuilovich Urysohn (February 3, 1898 â August 17, 1924) was a Soviet mathematician who is best known for his contributions in dimension theory."
+        obs2_2 = "Pavel Samuilovich Urysohn (February 3, 1898 – August 17, 1924) was a Soviet mathematician who is best known for his contributions in dimension theory."
 
         # 3. Second thought for searching Leonid Levin
         thought2_3 = "Pavel Urysohn is a mathematician. I need to search Leonid Levin next and find its type of work."

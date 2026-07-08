@@ -10,4 +10,3 @@ class RAGConfig:
     context_mode: str
     top_k: int
     device: str
-    cache_path: Optional[str] = None

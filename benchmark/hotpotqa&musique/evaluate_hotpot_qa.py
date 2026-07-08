@@ -4,14 +4,17 @@ import csv
 import os
 import re
 import string
-import zipfile
 from collections import Counter
 from datetime import datetime
 from typing import List
 
+import joblib
+import numpy as np
+import requests
 from tqdm import tqdm
 from timingrecorders import TimingRecorder, TimedAction, TimedLLM, FIELDS
-from musiqueagents import WikiSearchAgent
+from wikiesearchagents import WikiSearchAgent
+from ragconfig import RAGConfig
 
 
 from agentlite.actions import BaseAction, FinishAct, ThinkAct
@@ -28,39 +31,36 @@ def download_file(url, filename):
     """
     Download a file from a URL and save it locally.
     """
-    import gdown
-
-    gdown.download(id=url, output=filename, quiet=False)
+    response = requests.get(url)
+    response.raise_for_status()  # Check if the download was successful
+    with open(filename, "wb") as f:
+        f.write(response.content)
     print(f"Downloaded {filename}")
 
 
-def load_musique_data(split="dev", dataset="ans"):
+def load_hotpot_qa_data(level):
     """
-    Load MuSiQue data for a given split. If data does not exist, download it.
+    Load HotpotQA data for a given level. If data doesn't exist, download it.
     """
-    archive_path = "./data/musique_v1.0.zip"
-    file_path = f"./data/musique_{dataset}_v1.0_{split}.jsonl"
-    data_url = "1tGdADlNjWFaHLeZZGShh2IRcpO6Lv24h"
-    
+    file_path = f"./data/{level}.joblib"
+    data_url = (
+        f"https://github.com/salesforce/BOLAA/raw/main/hotpotqa_run/data/{level}.joblib"
+    )
+
     if not os.path.exists(file_path):
-        print(f"MuSiQue {dataset} {split} data not found, downloading...")
+        print(f"{level} data not found, downloading...")
         # Create directory if it doesn't exist
         os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        download_file(data_url, archive_path)
-        with zipfile.ZipFile(archive_path, "r") as zip_ref:
-            zip_ref.extractall(".")
-
-    data = []
-    with open(file_path, "r") as f:
-        for line in f:
-            data.append(json.loads(line))
-    return data
+        download_file(data_url, file_path)
+    # joblib requires python 3.10 or higher
+    return joblib.load(file_path)
 
 
 def normalize_answer(s):
     """
-    Normalize answers for evaluation. Same logic as HotpotQA.
+    Normalize answers for evaluation.
     """
+
     def remove_articles(text):
         return re.sub(r"\b(a|an|the)\b", " ", text)
 
@@ -93,31 +93,16 @@ def f1_score(prediction, ground_truth):
     return f1, precision, recall
 
 
-def best_f1_score(prediction, answers):
+def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_arch="react", search_mode="web", rag_config=None, num_tests=None, PROMPT_DEBUG_FLAG=False, TIMING_FLAG=False):
     """
-    Compute the best F1 score across MuSiQue's answer aliases.
-    """
-    best_f1, best_precision, best_recall = 0, 0, 0
-    for answer in answers:
-        f1, precision, recall = f1_score(prediction, answer)
-        if f1 > best_f1:
-            best_f1, best_precision, best_recall = f1, precision, recall
-    return best_f1, best_precision, best_recall
-
-
-def exact_match(prediction, answers):
-    """
-    Check exact match across MuSiQue's answer aliases.
-    """
-    prediction = normalize_answer(prediction)
-    return any(prediction == normalize_answer(answer) for answer in answers)
-
-
-def run_musique_agent(split="dev", dataset="ans", llm_name="gpt-3.5-turbo-16k-0613", agent_arch="react", num_tests=None, PROMPT_DEBUG_FLAG=False, TIMING_FLAG=False):
-    """
-    Test the WikiSearchAgent with a specified MuSiQue split and LLM.
+    Test the WikiSearchAgent with a specified dataset level and LLM.
     """
 
+    # build the rag configuration
+    if search_mode == "rag":
+        with open(rag_config, "r") as f:
+            data = json.load(f)
+        rag_config = RAGConfig(**data)
     # build the search agent
     llm_config = LLMConfig({"llm_name": llm_name, "temperature": 0.0})
     # running xlam 
@@ -130,7 +115,17 @@ def run_musique_agent(split="dev", dataset="ans", llm_name="gpt-3.5-turbo-16k-06
                 "api_key": "EMPTY"
             }
         )
-    if llm_name in ["llama-3.2-3b-instruct", "qwen3.5-4b", "qwen3.5-35b-a3b"]:
+    if llm_name in ["glm-5.2"]:
+        llm_config = LLMConfig(
+            {
+                "llm_name": "zai-org/GLM-5.2",
+                "temperature": 0.0,
+                "base_url": "https://api.siliconflow.cn/v1",
+                "api_key": os.environ.get("SILICONFLOW_API_KEY", "EMPTY"),
+                "max_tokens": 1024,
+            }
+        )
+    if llm_name in ["llama-3.2-3b-instruct", "qwen3.5-4b", "qwen3.5-9b", "qwen3.5-35b-a3b"]:
         llm_config = LLMConfig(
             {
                 "llm_name": llm_name, 
@@ -142,25 +137,25 @@ def run_musique_agent(split="dev", dataset="ans", llm_name="gpt-3.5-turbo-16k-06
     if TIMING_FLAG:
         timing_recorder = TimingRecorder(llama_log_path="./llama.log")
         llm = TimedLLM(get_llm_backend(llm_config), timing_recorder)
-        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
+        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, search_mode=search_mode, rag_config=rag_config, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
         agent.actions = [TimedAction(action, timing_recorder) for action in agent.actions]
     else:
         llm = get_llm_backend(llm_config)
-        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
-    # Reuse the HotPotQA search agent
-    musique_data = load_musique_data(split=split, dataset=dataset)
+        agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, search_mode=search_mode, rag_config=rag_config, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
+    # add several demo trajectories to the search agent for the HotPotQA benchmark
+    hotpot_data = load_hotpot_qa_data(level)
+    hotpot_data = hotpot_data.reset_index(drop=True)
     if num_tests is not None:
-        musique_data = musique_data[:num_tests]
+        hotpot_data = hotpot_data.head(num_tests)
     task_instructions = [
-        (row["question"], row["answer"], row.get("answer_aliases", [])) for row in musique_data
+        (row["question"], row["answer"]) for _, row in hotpot_data.iterrows()
     ]
     f1_list, correct, results = [], 0, {}
     os.makedirs("results", exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    result_path = f"results/{agent_arch}_{llm_name}_musique_result_{dataset}_{split}_{timestamp}.csv"
-    timing_path = f"results/{agent_arch}_{llm_name}_musique_timing_{dataset}_{split}_{timestamp}.csv"
-    for task_id, (test_task, answer, answer_aliases) in enumerate(tqdm(task_instructions, desc="Processing")):
-        answers = [answer] + [alias for alias in answer_aliases if alias != answer]
+    result_path = f"results/{agent_arch}_{llm_name}_hotpotqa_result_{level}_{timestamp}.csv"
+    timing_path = f"results/{agent_arch}_{llm_name}_hotpotqa_timing_{level}_{timestamp}.csv"
+    for task_id, (test_task, answer) in enumerate(tqdm(task_instructions, desc="Processing")):
         test_task_pack = TaskPackage(instruction=test_task)
         if TIMING_FLAG:
             timing_recorder.record_task_begin(task_id)
@@ -168,12 +163,12 @@ def run_musique_agent(split="dev", dataset="ans", llm_name="gpt-3.5-turbo-16k-06
         if TIMING_FLAG:
             timing_recorder.record_task_end()
         execution = agent.short_term_memory.get_action_chain(task=test_task_pack)
-        f1, _, _ = best_f1_score(response, answers)
+        f1, _, _ = f1_score(response, answer)
         f1_list.append(f1)
-        correct += int(exact_match(response, answers))
+        correct += int(response == answer)
         results[test_task] = (response, answer)
 
-        avg_f1 = sum(f1_list) / len(f1_list)
+        avg_f1 = np.mean(f1_list)
         acc = correct / len(task_instructions)
         
         dump_str = f"{test_task}\t{answer}\t{response}\t{f1:.4f}\t{acc:.4f}\t{execution}\n"
@@ -192,21 +187,15 @@ def run_musique_agent(split="dev", dataset="ans", llm_name="gpt-3.5-turbo-16k-06
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Test Search Agent on the MuSiQue Benchmark"
+        description="Test Search Agent on the HotPotQA Benchmark",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
-        "--split",
+        "--level",
         type=str,
-        choices=["train", "dev", "test"],
-        default="dev",
-        help="Dataset split.",
-    )
-    parser.add_argument(
-        "--dataset",
-        type=str,
-        choices=["ans", "full"],
-        default="ans",
-        help="MuSiQue dataset variant.",
+        choices=["easy", "medium", "hard"],
+        default="medium",
+        help="Difficulty level of the dataset.",
     )
     parser.add_argument(
         "--llm",
@@ -222,10 +211,23 @@ if __name__ == "__main__":
         help="agent reasoning type",
     )
     parser.add_argument(
+        "--search_mode",
+        type=str,
+        choices=["web", "rag"],
+        default="web",
+        help="Use online Wikipedia API or local RAG retrieval.",
+    )
+    parser.add_argument(
+        "--rag_config",
+        type=str,
+        default=None,
+        help="Path to a JSON file containing local RAG configuration.",
+    )
+    parser.add_argument(
         "--num_tests",
         type=int,
         default=None,
-        help="Number of MuSiQue samples to evaluate.",
+        help="Number of HotpotQA samples to evaluate.",
     )
     parser.add_argument(
         "--timing",
@@ -239,7 +241,7 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    f1, acc = run_musique_agent(split=args.split, dataset=args.dataset, llm_name=args.llm, agent_arch=args.agent_arch, num_tests=args.num_tests, PROMPT_DEBUG_FLAG=args.debug, TIMING_FLAG=args.timing)
+    f1, acc = run_hotpot_qa_agent(level=args.level, llm_name=args.llm, agent_arch=args.agent_arch, search_mode=args.search_mode, rag_config=args.rag_config, num_tests=args.num_tests, PROMPT_DEBUG_FLAG=args.debug, TIMING_FLAG=args.timing)
     print(
-        f"{'+'*100}\nLLM model: {args.llm}, Dataset: {args.dataset}-{args.split}, Result: F1-Score = {f1:.4f}, Accuracy = {acc:.4f}"
+        f"{'+'*100}\nLLM model: {args.llm}, Dataset: {args.level}, Result: F1-Score = {f1:.4f}, Accuracy = {acc:.4f}"
     )
