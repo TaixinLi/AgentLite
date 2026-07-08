@@ -12,7 +12,7 @@ from typing import List
 from tqdm import tqdm
 from timingrecorders import TimingRecorder, TimedAction, TimedLLM, FIELDS
 from wikiesearchagents import WikiSearchAgent
-from ragconfig import RAGConfig
+from rag import RAGConfig
 
 
 from agentlite.actions import BaseAction, FinishAct, ThinkAct

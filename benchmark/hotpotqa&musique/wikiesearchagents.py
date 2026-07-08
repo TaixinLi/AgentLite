@@ -1,5 +1,5 @@
 from searchactions import WikipediaSearch
-from ragconfig import RAGConfig
+from rag import RAGConfig
 
 from agentlite.actions import BaseAction, FinishAct, ThinkAct, PlanAct
 from agentlite.actions.InnerActions import INNER_ACT_KEY

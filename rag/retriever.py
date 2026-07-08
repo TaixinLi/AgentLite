@@ -36,13 +36,92 @@ class CosineSimilarityStrategy(RetrievalStrategy):
         return indices.cpu().tolist(), values.cpu().tolist()
 
 
+class FaissStrategy(RetrievalStrategy):
+    """Base for FAISS-backed strategies. Holds a built faiss index; ignores
+    document_embeddings since vectors live inside the faiss index."""
+    name = "faiss"
+
+    def __init__(self, index):
+        self.index = index
+
+    def retrieve(self, query_embedding, document_embeddings, top_k: int):
+        import numpy as np
+        q = query_embedding
+        if hasattr(q, "cpu"):
+            q = q.cpu().numpy()
+        q = np.asarray(q, dtype="float32")
+        if q.ndim == 1:
+            q = q.reshape(1, -1)
+        # index stores L2-normalized vectors; normalize query the same way.
+        faiss.normalize_L2(q)
+        k = min(top_k, self.index.ntotal)
+        scores, indices = self.index.search(q, k)
+        scores = scores[0].tolist()
+        indices = indices[0].tolist()
+        pairs = [(int(i), float(sc)) for i, sc in zip(indices, scores) if i >= 0]
+        if not pairs:
+            return [], []
+        idxs, scs = zip(*pairs)
+        return list(idxs), list(scs)
+
+
+class IVFStrategy(FaissStrategy):
+    name = "ivf"
+
+    def __init__(self, index, nprobe=16):
+        super().__init__(index)
+        index.nprobe = nprobe
+
+
+class IVFPQStrategy(FaissStrategy):
+    name = "ivfpq"
+
+    def __init__(self, index, nprobe=16):
+        super().__init__(index)
+        index.nprobe = nprobe
+
+
+class HNSWStrategy(FaissStrategy):
+    name = "hnsw"
+
+    def __init__(self, index, ef_search=64):
+        super().__init__(index)
+        index.hnsw.efSearch = ef_search
+
+
 def build_strategy(name: str) -> RetrievalStrategy:
+    """Return a strategy instance. For faiss strategies (ivf/ivfpq/hnsw) this
+    returns None as a placeholder; Retriever.__init__ builds the real strategy
+    after loading the faiss index file (it needs the index object to construct)."""
     if not name:
         raise ValueError("Retrieval strategy must be provided.")
     normalized = name.lower()
     if normalized == "cosine":
         return CosineSimilarityStrategy()
+    if normalized in ("ivf", "ivfpq", "hnsw"):
+        return None
     raise ValueError(f"Unsupported retrieval strategy: {name}")
+
+
+def _load_faiss_strategy(index_dir, method: str) -> FaissStrategy:
+    """Load the faiss index for `method` from {index_dir}/faiss/{method}.index
+    and return the matching strategy."""
+    import faiss
+    from pathlib import Path
+    index_path = Path(index_dir) / "faiss" / f"{method}.index"
+    if not index_path.is_file():
+        raise FileNotFoundError(
+            f"Missing faiss index for strategy '{method}': {index_path}. "
+            f"Build it first with build_faiss_index.py."
+        )
+    index = faiss.read_index(str(index_path))
+    if method == "ivf":
+        return IVFStrategy(index)
+    if method == "ivfpq":
+        return IVFPQStrategy(index)
+    if method == "hnsw":
+        return HNSWStrategy(index)
+    raise ValueError(f"Unknown faiss strategy: {method}")
 
 
 class Retriever:
@@ -62,7 +141,12 @@ class Retriever:
         cache_path: Optional[str] = None,
     ) -> None:
         self.index_dir = Path(index_path)
+        self._method = retrieve_method.lower() if retrieve_method else "cosine"
         self.strategy = build_strategy(retrieve_method)
+        # For faiss strategies, build_strategy returns a placeholder None because
+        # the strategy needs the loaded faiss index. Load it now.
+        if self.strategy is None:
+            self.strategy = _load_faiss_strategy(self.index_dir, self._method)
         self.embed_model_name = embed_model
         self.embedding_dim = int(embed_dim)
         self.cache_dir = cache_path
@@ -94,7 +178,7 @@ class Retriever:
 
     def _load_vectors(self) -> None:
         torch = self._require_torch()
-        vector_path = self.index_dir / "codex_vector_cache_float16.pt"
+        vector_path = self.index_dir / "rag_vector_cache_float16.pt"
         if not vector_path.is_file():
             raise FileNotFoundError(f"Missing vector cache: {vector_path}")
         vector_cache = torch.load(vector_path, map_location=self.device, weights_only=False)
@@ -168,7 +252,7 @@ class Retriever:
         if self._metadata_by_id is not None:
             return self._metadata_by_id
         metadata_by_id: Dict[str, Dict[str, str]] = {}
-        path = self.index_dir / "codex_node_metadata.jsonl"
+        path = self.index_dir / "rag_node_metadata.jsonl"
         if path.is_file():
             with open(path, "r", encoding="utf-8") as fin:
                 for line in fin:
@@ -186,7 +270,7 @@ class Retriever:
         if self._text_cache is not None:
             return self._text_cache
         torch = self._require_torch()
-        path = self.index_dir / "codex_node_text_cache.pt"
+        path = self.index_dir / "rag_node_text_cache.pt"
         if not path.is_file():
             raise FileNotFoundError(f"Missing text cache: {path}")
         self._text_cache = torch.load(path, map_location="cpu", weights_only=False)

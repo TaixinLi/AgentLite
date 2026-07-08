@@ -1,5 +1,5 @@
 import wikipedia
-from ragconfig import RAGConfig
+from rag import RAGConfig
 
 from agentlite.actions.BaseAction import BaseAction
 
@@ -9,7 +9,7 @@ class WikipediaSearch(BaseAction):
         self.mode = mode
 
         if self.mode == "rag":
-            from rag_retriever import Retriever
+            from rag import Retriever
             self.rag_top_k = rag_config.top_k
             self.retriever = Retriever(
                 index_path=rag_config.index_path,
