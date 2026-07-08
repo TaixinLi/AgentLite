@@ -19,6 +19,7 @@ class WikipediaSearch(BaseAction):
                 context_mode=rag_config.context_mode,
                 top_k=rag_config.top_k,
                 device=rag_config.device,
+                cache_path=rag_config.cache_path,
             )
             action_desc = "Using this API to search Wiki content using local corpus."
         
