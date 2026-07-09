@@ -12,6 +12,7 @@ import joblib
 import numpy as np
 import requests
 from tqdm import tqdm
+from resultrecorders import ResultRecorder
 from timingrecorders import TimingRecorder, TimedAction, TimedLLM, FIELDS
 from wikiesearchagents import WikiSearchAgent
 from rag import RAGConfig
@@ -166,6 +167,7 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     result_path = f"results/{agent_arch}_{llm_name}_hotpotqa_result_{level}_{timestamp}.csv"
     timing_path = f"results/{agent_arch}_{llm_name}_hotpotqa_timing_{level}_{timestamp}.csv"
+    result_recorder = ResultRecorder(result_path=result_path, llm_model=llm_name, dataset=level, num_tests=num_tests, search_mode=search_mode, rag_config=rag_config, agent=agent)
     for task_id, (test_task, answer) in enumerate(tqdm(task_instructions, desc="Processing")):
         test_task_pack = TaskPackage(instruction=test_task)
         if TIMING_FLAG:
@@ -176,15 +178,14 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
         execution = agent.short_term_memory.get_action_chain(task=test_task_pack)
         f1, _, _ = f1_score(response, answer)
         f1_list.append(f1)
-        correct += int(response == answer)
+        acc = int(response == answer)
+        correct += acc
         results[test_task] = (response, answer)
 
         avg_f1 = np.mean(f1_list)
-        acc = correct / len(task_instructions)
+        avg_acc = correct / (task_id + 1)
         
-        dump_str = f"{test_task}\t{answer}\t{response}\t{f1:.4f}\t{acc:.4f}\t{execution}\n"
-        with open(result_path, "a") as f:
-            f.write(dump_str)
+        result_recorder.record_result(f1=f1, acc=acc, avg_f1=avg_f1, avg_acc=avg_acc, question=test_task, answer=answer, response=response, execution=execution)
         if TIMING_FLAG:
             writeheader_flog = not os.path.exists(timing_path)
             with open(timing_path, "a", newline="") as f:
@@ -193,7 +194,7 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
                     writer.writeheader()
                 writer.writerows(timing_recorder.steps)
             
-    return avg_f1, acc
+    return avg_f1, avg_acc
 
 
 if __name__ == "__main__":

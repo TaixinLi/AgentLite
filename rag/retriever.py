@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Dict, List, Optional, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -164,6 +165,32 @@ class Retriever:
 
         self._load_vectors()
 
+    def _sync_device(self):
+        torch = self._require_torch()
+        if self.device == "cpu":
+            return
+        elif self.device == "cuda" and hasattr(torch, "cuda"):
+            torch.cuda.synchronize(self.device)
+        elif self.device == "mps" and hasattr(torch, "mps"):
+            torch.mps.synchronize()
+
+    def _record_retrieval_timing(
+        self,
+        query_encode_time_ms=0,
+        query_topk_time_ms=0,
+        load_text_time_ms=0,
+        corpus_size=None,
+    ):
+        timing_recorder = getattr(self, "timing_recorder", None)
+        if timing_recorder is None:
+            return
+        timing_recorder.record_retrieval_timing(
+            query_encode_time_ms=query_encode_time_ms,
+            query_topk_time_ms=query_topk_time_ms,
+            load_text_time_ms=load_text_time_ms,
+            corpus_size=len(self._node_ids) if corpus_size is None else corpus_size,
+        )
+
     def _require_torch(self):
         if self._torch is not None:
             return self._torch
@@ -300,13 +327,28 @@ class Retriever:
 
     def search(self, query: str, top_k: Optional[int] = None) -> List[RetrievalResult]:
         k = int(top_k or self.top_k)
-        if k <= 0:
-            return []
+        self._sync_device()
+        start = time.perf_counter()
         query_embedding = self._embed_query(query)
+        self._sync_device()
+        query_encode_time_ms = (time.perf_counter() - start) * 1000
+
+        self._sync_device()
+        start = time.perf_counter()
         indices, scores = self.strategy.retrieve(query_embedding, self._embeddings, k)
+        self._sync_device()
+        query_topk_time_ms = (time.perf_counter() - start) * 1000
+
+        start = time.perf_counter()
         metadata_by_id = self._load_metadata()
         node_ids = [self._node_ids[idx] for idx in indices]
         texts_by_id = self._lookup_texts(node_ids)
+        load_text_time_ms = (time.perf_counter() - start) * 1000
+        self._record_retrieval_timing(
+            query_encode_time_ms=query_encode_time_ms,
+            query_topk_time_ms=query_topk_time_ms,
+            load_text_time_ms=load_text_time_ms,
+        )
         results = []
         for node_id, score in zip(node_ids, scores):
             results.append(
