@@ -52,7 +52,18 @@ def load_hotpot_qa_data(level):
         # Create directory if it doesn't exist
         os.makedirs(os.path.dirname(file_path), exist_ok=True)
         download_file(data_url, file_path)
-    # joblib requires python 3.10 or higher
+    # joblib requires python 3.10 or higher.
+    # BOLAA .joblib files were pickled with older pandas; pandas 2.x moved
+    # some index module paths (e.g. pandas.core.indexes.numeric). Register
+    # shims so unpickling works across pandas versions.
+    import sys as _sys
+    import types as _types
+    import pandas as _pd
+    if "pandas.core.indexes.numeric" not in _sys.modules:
+        _m = _types.ModuleType("pandas.core.indexes.numeric")
+        for _n in ("NumericIndex", "Float64Index", "Int64Index", "UInt64Index"):
+            setattr(_m, _n, getattr(_pd, _n, _pd.Index))
+        _sys.modules["pandas.core.indexes.numeric"] = _m
     return joblib.load(file_path)
 
 

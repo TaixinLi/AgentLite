@@ -69,7 +69,7 @@ class FaissStrategy(RetrievalStrategy):
 class IVFStrategy(FaissStrategy):
     name = "ivf"
 
-    def __init__(self, index, nprobe=16):
+    def __init__(self, index, nprobe=128):
         super().__init__(index)
         index.nprobe = nprobe
 
@@ -77,7 +77,7 @@ class IVFStrategy(FaissStrategy):
 class IVFPQStrategy(FaissStrategy):
     name = "ivfpq"
 
-    def __init__(self, index, nprobe=16):
+    def __init__(self, index, nprobe=128):
         super().__init__(index)
         index.nprobe = nprobe
 
@@ -85,7 +85,7 @@ class IVFPQStrategy(FaissStrategy):
 class HNSWStrategy(FaissStrategy):
     name = "hnsw"
 
-    def __init__(self, index, ef_search=64):
+    def __init__(self, index, ef_search=128):
         super().__init__(index)
         index.hnsw.efSearch = ef_search
 
