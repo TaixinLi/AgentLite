@@ -20,6 +20,9 @@ class WikipediaSearch(BaseAction):
                 top_k=rag_config.top_k,
                 device=rag_config.device,
                 cache_path=rag_config.cache_path,
+                rerank_model=rag_config.rerank_model,
+                rerank_top_k=rag_config.rerank_top_k,
+                rerank_cache_path=rag_config.rerank_cache_path,
             )
             action_desc = "Using this API to search Wiki content using local corpus."
         

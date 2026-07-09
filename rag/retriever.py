@@ -140,6 +140,9 @@ class Retriever:
         top_k: int,
         device: str,
         cache_path: Optional[str] = None,
+        rerank_model: Optional[str] = None,
+        rerank_top_k: Optional[int] = 50,
+        rerank_cache_path: Optional[str] = None,
     ) -> None:
         self.index_dir = Path(index_path)
         self._method = retrieve_method.lower() if retrieve_method else "cosine"
@@ -151,6 +154,10 @@ class Retriever:
         self.embed_model_name = embed_model
         self.embedding_dim = int(embed_dim)
         self.cache_dir = cache_path
+        self.rerank_model = rerank_model
+        self.rerank_top_k = int(rerank_top_k) if rerank_top_k else 50
+        self.rerank_cache_path = rerank_cache_path
+        self._reranker = None
         self.top_k = int(top_k)
         self.device = device
         self.text_lookup = context_mode
@@ -298,12 +305,42 @@ class Retriever:
         cache = self._load_text_cache()
         return {node_id: cache.get(node_id, "") for node_id in node_ids}
 
+    def _load_reranker(self):
+        if self._reranker is not None:
+            return self._reranker
+        if not self.rerank_model:
+            return None
+        from sentence_transformers import CrossEncoder
+        self._reranker = CrossEncoder(
+            self.rerank_model,
+            max_length=512,
+            model_kwargs={"torch_dtype": "float32"},
+            cache_folder=self.rerank_cache_path,
+        )
+        return self._reranker
+
+    def _rerank(self, query: str, results: List[RetrievalResult], top_k: int) -> List[RetrievalResult]:
+        """Rerank candidate results with a cross-encoder, return top_k."""
+        reranker = self._load_reranker()
+        if reranker is None or not results:
+            return results[:top_k]
+        pairs = [(query, r.text) for r in results]
+        scores = reranker.predict(pairs)
+        # pair each result with its rerank score, sort desc, take top_k
+        ranked = sorted(zip(results, scores), key=lambda x: x[1], reverse=True)
+        out = []
+        for r, sc in ranked[:top_k]:
+            out.append(RetrievalResult(node_id=r.node_id, text=r.text, score=float(sc), metadata=r.metadata))
+        return out
+
     def search(self, query: str, top_k: Optional[int] = None) -> List[RetrievalResult]:
         k = int(top_k or self.top_k)
         if k <= 0:
             return []
+        # first-stage retrieval: pull more candidates if a reranker is configured
+        first_k = max(k, self.rerank_top_k) if self.rerank_model else k
         query_embedding = self._embed_query(query)
-        indices, scores = self.strategy.retrieve(query_embedding, self._embeddings, k)
+        indices, scores = self.strategy.retrieve(query_embedding, self._embeddings, first_k)
         metadata_by_id = self._load_metadata()
         node_ids = [self._node_ids[idx] for idx in indices]
         texts_by_id = self._lookup_texts(node_ids)
@@ -317,6 +354,9 @@ class Retriever:
                     metadata=metadata_by_id.get(node_id, {}),
                 )
             )
+        # second-stage dense rerank down to k
+        if self.rerank_model:
+            results = self._rerank(query, results, k)
         return results
 
     def format_results(self, query: str, top_k: Optional[int] = None) -> str:
