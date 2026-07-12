@@ -165,8 +165,10 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
     f1_list, correct, results = [], 0, {}
     os.makedirs("results", exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    result_path = f"results/{agent_arch}_{llm_name}_hotpotqa_result_{level}_{timestamp}.csv"
-    timing_path = f"results/{agent_arch}_{llm_name}_hotpotqa_timing_{level}_{timestamp}.csv"
+    _results_dir = os.environ.get("PROFILE_DIR", "results")
+    os.makedirs(_results_dir, exist_ok=True)
+    result_path = f"{_results_dir}/{agent_arch}_{llm_name}_hotpotqa_result_{level}_{timestamp}.csv"
+    timing_path = f"{_results_dir}/{agent_arch}_{llm_name}_hotpotqa_timing_{level}_{timestamp}.csv"
     result_recorder = ResultRecorder(result_path=result_path, llm_model=llm_name, dataset=level, num_tests=num_tests, search_mode=search_mode, rag_config=rag_config, agent=agent)
     for task_id, (test_task, answer) in enumerate(tqdm(task_instructions, desc="Processing")):
         test_task_pack = TaskPackage(instruction=test_task)
