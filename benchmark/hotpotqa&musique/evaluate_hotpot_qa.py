@@ -142,12 +142,14 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
             {
                 "llm_name": llm_name, 
                 "temperature": 0.0, 
-                "base_url": "http://127.0.0.1:8080/v1",
+                "base_url": os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8080/v1"),
                 "api_key": "EMPTY"
             }
         )
     if TIMING_FLAG:
-        timing_recorder = TimingRecorder(llama_log_path="./llama.log")
+        timing_recorder = TimingRecorder(
+            llama_log_path=os.environ.get("LLAMA_LOG_PATH", "./llama.log")
+        )
         llm = TimedLLM(get_llm_backend(llm_config), timing_recorder)
         agent = WikiSearchAgent(llm=llm, agent_arch=agent_arch, search_mode=search_mode, rag_config=rag_config, PROMPT_DEBUG_FLAG=PROMPT_DEBUG_FLAG)
         agent.actions = [TimedAction(action, timing_recorder) for action in agent.actions]

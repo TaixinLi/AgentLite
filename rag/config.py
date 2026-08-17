@@ -11,3 +11,6 @@ class RAGConfig:
     top_k: int
     device: str
     cache_path: Optional[str] = None
+    candidate_k: int = 100
+    token_top_k: int = 64
+    token_nprobe: int = 16
