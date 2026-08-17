@@ -1,4 +1,5 @@
 import json
+import struct
 import time
 from typing import Dict, List, Optional, Sequence
 from dataclasses import dataclass
@@ -102,6 +103,8 @@ def build_strategy(name: str) -> RetrievalStrategy:
         return CosineSimilarityStrategy()
     if normalized in ("ivf", "ivfpq", "hnsw"):
         return None
+    if normalized in ("colbert", "colbert_ivfpq"):
+        return None
     raise ValueError(f"Unsupported retrieval strategy: {name}")
 
 
@@ -141,13 +144,18 @@ class Retriever:
         top_k: int,
         device: str,
         cache_path: Optional[str] = None,
+        candidate_k: int = 100,
+        token_top_k: int = 64,
+        token_nprobe: int = 16,
     ) -> None:
         self.index_dir = Path(index_path)
         self._method = retrieve_method.lower() if retrieve_method else "cosine"
+        self._is_colbert = self._method in ("colbert", "colbert_ivfpq")
+        self._is_colbert_ivfpq = self._method == "colbert_ivfpq"
         self.strategy = build_strategy(retrieve_method)
         # For faiss strategies, build_strategy returns a placeholder None because
         # the strategy needs the loaded faiss index. Load it now.
-        if self.strategy is None:
+        if self.strategy is None and not self._is_colbert:
             self.strategy = _load_faiss_strategy(self.index_dir, self._method)
         self.embed_model_name = embed_model
         self.embedding_dim = int(embed_dim)
@@ -155,6 +163,9 @@ class Retriever:
         self.top_k = int(top_k)
         self.device = device
         self.text_lookup = context_mode
+        self.candidate_k = int(candidate_k)
+        self.token_top_k = int(token_top_k)
+        self.token_nprobe = int(token_nprobe)
 
         self._torch = None
         self._embedder = None
@@ -162,8 +173,20 @@ class Retriever:
         self._embeddings = None
         self._metadata_by_id: Optional[Dict[str, Dict[str, str]]] = None
         self._text_cache: Optional[Dict[str, str]] = None
+        self._colbert_searcher = None
+        self._colbert_context = None
+        self._collection_path: Optional[Path] = None
+        self._collection_offsets_path: Optional[Path] = None
+        self._colbert_corpus_size = 0
+        self._token_ivfpq_index = None
+        self._token_offsets = None
 
-        self._load_vectors()
+        if self._is_colbert:
+            self._load_colbert()
+            if self._is_colbert_ivfpq:
+                self._load_colbert_ivfpq()
+        else:
+            self._load_vectors()
 
     def _sync_device(self):
         torch = self._require_torch()
@@ -178,6 +201,7 @@ class Retriever:
         self,
         query_encode_time_ms=0,
         query_topk_time_ms=0,
+        query_search_time_ms=0,
         load_text_time_ms=0,
         corpus_size=None,
     ):
@@ -187,6 +211,7 @@ class Retriever:
         timing_recorder.record_retrieval_timing(
             query_encode_time_ms=query_encode_time_ms,
             query_topk_time_ms=query_topk_time_ms,
+            query_search_time_ms=query_search_time_ms,
             load_text_time_ms=load_text_time_ms,
             corpus_size=len(self._node_ids) if corpus_size is None else corpus_size,
         )
@@ -212,6 +237,87 @@ class Retriever:
         vector_cache = torch.load(vector_path, map_location=self.device, weights_only=False)
         self._node_ids = list(vector_cache["node_ids"])
         self._embeddings = vector_cache["embs"].to(self.device)
+
+    def _load_colbert(self) -> None:
+        """Load a ColBERT index and the pid-to-text lookup files written by its builder."""
+        metadata_path = self.index_dir / "metadata.json"
+        if not metadata_path.is_file():
+            raise FileNotFoundError(
+                f"ColBERT index_path must be the directory containing metadata.json: {self.index_dir}"
+            )
+        index_root = self.index_dir.parent.parent
+        self._collection_path = index_root / "collection.jsonl"
+        self._collection_offsets_path = index_root / "collection.offsets"
+        if not self._collection_path.is_file() or not self._collection_offsets_path.is_file():
+            raise FileNotFoundError(
+                "ColBERT collection lookup files are missing. Rebuild the index with "
+                "colbert_build_index.py so collection.jsonl and collection.offsets are present."
+            )
+        if self._collection_offsets_path.stat().st_size % 8:
+            raise RuntimeError(f"Invalid collection offsets file: {self._collection_offsets_path}")
+        self._colbert_corpus_size = self._collection_offsets_path.stat().st_size // 8
+
+        try:
+            from colbert import Searcher
+            from colbert.infra import Run, RunConfig
+        except ImportError as exc:
+            raise ImportError("retrieve_method='colbert' requires the colbert-ai package.") from exc
+
+        # Keep the Run context alive because ColBERT consults its global config during search.
+        self._colbert_context = Run().context(
+            RunConfig(experiment=str(index_root), nranks=1, avoid_fork_if_possible=True)
+        )
+        self._colbert_context.__enter__()
+        self._colbert_searcher = Searcher(
+            index=str(self.index_dir),
+            checkpoint=self.embed_model_name,
+            verbose=0,
+        )
+
+    def _load_colbert_ivfpq(self) -> None:
+        import faiss
+        import numpy as np
+
+        ivfpq_dir = self.index_dir / "token_ivfpq"
+        index_path = ivfpq_dir / "index.faiss"
+        offsets_path = ivfpq_dir / "token_offsets.npy"
+        if not index_path.is_file() or not offsets_path.is_file():
+            raise FileNotFoundError(
+                "Missing token IVF-PQ index. Build it with build_colbert_token_ivfpq.py "
+                f"under {ivfpq_dir}."
+            )
+        self._token_ivfpq_index = faiss.read_index(str(index_path))
+        self._token_ivfpq_index.nprobe = self.token_nprobe
+        self._token_offsets = np.load(offsets_path, mmap_mode="r")
+        if len(self._token_offsets) - 1 != self._colbert_corpus_size:
+            raise RuntimeError("Token IVF-PQ offsets do not match the ColBERT collection size.")
+
+    @staticmethod
+    def _title_from_colbert_text(text: str) -> str:
+        prefix = "Title: "
+        if text.startswith(prefix):
+            return text[len(prefix):].split("\n", 1)[0].strip()
+        return ""
+
+    def _lookup_colbert_texts(self, pids: Sequence[int]) -> Dict[int, str]:
+        if self._collection_path is None or self._collection_offsets_path is None:
+            raise RuntimeError("ColBERT collection lookup was not initialized")
+        texts: Dict[int, str] = {}
+        with self._collection_offsets_path.open("rb") as offsets_file, self._collection_path.open(
+            "rb"
+        ) as collection_file:
+            for pid in pids:
+                if pid < 0 or pid >= self._colbert_corpus_size:
+                    continue
+                offsets_file.seek(pid * 8)
+                offset = struct.unpack("<Q", offsets_file.read(8))[0]
+                collection_file.seek(offset)
+                line = collection_file.readline()
+                try:
+                    texts[pid] = json.loads(line)
+                except (TypeError, json.JSONDecodeError):
+                    texts[pid] = ""
+        return texts
 
     def _load_embedder(self):
         if self._embedder is not None:
@@ -327,6 +433,10 @@ class Retriever:
 
     def search(self, query: str, top_k: Optional[int] = None) -> List[RetrievalResult]:
         k = int(top_k or self.top_k)
+        if self._is_colbert:
+            if self._is_colbert_ivfpq:
+                return self._search_colbert_ivfpq(query, k)
+            return self._search_colbert(query, k)
         self._sync_device()
         start = time.perf_counter()
         query_embedding = self._embed_query(query)
@@ -360,6 +470,90 @@ class Retriever:
                 )
             )
         return results
+
+    def _search_colbert(self, query: str, top_k: int) -> List[RetrievalResult]:
+        if self._colbert_searcher is None:
+            raise RuntimeError("ColBERT searcher was not initialized")
+        self._sync_device()
+        start = time.perf_counter()
+        pids, _, scores = self._colbert_searcher.search(query, k=top_k)
+        self._sync_device()
+        query_search_time_ms = (time.perf_counter() - start) * 1000
+
+        start = time.perf_counter()
+        texts_by_pid = self._lookup_colbert_texts(pids)
+        load_text_time_ms = (time.perf_counter() - start) * 1000
+        self._record_retrieval_timing(
+            query_search_time_ms=query_search_time_ms,
+            load_text_time_ms=load_text_time_ms,
+            corpus_size=self._colbert_corpus_size,
+        )
+        results = []
+        for pid, score in zip(pids, scores):
+            text = texts_by_pid.get(pid, "")
+            results.append(
+                RetrievalResult(
+                    node_id=str(pid),
+                    text=text,
+                    score=float(score),
+                    metadata={"title": self._title_from_colbert_text(text)},
+                )
+            )
+        return results
+
+    def _search_colbert_ivfpq(self, query: str, top_k: int) -> List[RetrievalResult]:
+        import faiss
+        import numpy as np
+
+        if self._colbert_searcher is None or self._token_ivfpq_index is None or self._token_offsets is None:
+            raise RuntimeError("ColBERT token IVF-PQ retriever was not initialized")
+        self._sync_device()
+        start = time.perf_counter()
+        query_vectors = self._colbert_searcher.encode(query).squeeze(0).float().cpu().numpy()
+        # ColBERT pads queries to query_maxlen. Zeroed padding embeddings must not
+        # participate in FAISS search, or they introduce arbitrary token matches.
+        query_vectors = query_vectors[np.linalg.norm(query_vectors, axis=1) > 1e-6]
+        if len(query_vectors) == 0:
+            return []
+        faiss.normalize_L2(query_vectors)
+        scores, token_ids = self._token_ivfpq_index.search(query_vectors, self.token_top_k)
+        candidate_scores = {}
+        for row_scores, row_token_ids in zip(scores, token_ids):
+            valid = row_token_ids >= 0
+            if not np.any(valid):
+                continue
+            pids = np.searchsorted(self._token_offsets, row_token_ids[valid], side="right") - 1
+            best_for_pid = {}
+            for pid, score in zip(pids.tolist(), row_scores[valid].tolist()):
+                best_for_pid[pid] = max(best_for_pid.get(pid, float("-inf")), score)
+            for pid, score in best_for_pid.items():
+                candidate_scores[pid] = candidate_scores.get(pid, 0.0) + score
+        candidate_pids = [
+            pid for pid, _ in sorted(candidate_scores.items(), key=lambda item: item[1], reverse=True)[: self.candidate_k]
+        ]
+        if not candidate_pids:
+            return []
+        pids, _, scores = self._colbert_searcher.search(query, k=top_k, pids=candidate_pids)
+        self._sync_device()
+        query_search_time_ms = (time.perf_counter() - start) * 1000
+
+        start = time.perf_counter()
+        texts_by_pid = self._lookup_colbert_texts(pids)
+        load_text_time_ms = (time.perf_counter() - start) * 1000
+        self._record_retrieval_timing(
+            query_search_time_ms=query_search_time_ms,
+            load_text_time_ms=load_text_time_ms,
+            corpus_size=self._colbert_corpus_size,
+        )
+        return [
+            RetrievalResult(
+                node_id=str(pid),
+                text=texts_by_pid.get(pid, ""),
+                score=float(score),
+                metadata={"title": self._title_from_colbert_text(texts_by_pid.get(pid, ""))},
+            )
+            for pid, score in zip(pids, scores)
+        ]
 
     def format_results(self, query: str, top_k: Optional[int] = None) -> str:
         results = self.search(query=query, top_k=top_k)

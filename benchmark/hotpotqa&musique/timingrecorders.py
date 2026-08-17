@@ -21,6 +21,7 @@ FIELDS = [
     "observation_chars",
     "query_encode_time_ms",
     "query_topk_time_ms",
+    "query_search_time_ms",
     "load_text_time_ms",
     "corpus_size",
     "perstep_time_ms",
@@ -30,6 +31,7 @@ FIELDS = [
     "llm_total_time_ms",
     "query_encode_total_time_ms",
     "query_topk_total_time_ms",
+    "query_search_total_time_ms",
     "load_text_total_time_ms",
     "pertask_time_ms",
 ]
@@ -41,13 +43,13 @@ def parse_llama_timing(llama_log_text):
     decode_matches = re.findall(r"(?<!prompt )eval time\s*=\s*([0-9.]+)\s*ms\s*/\s*([0-9]+)\s*tokens", llama_log_text)
     total_matches = re.findall(r"total time\s*=\s*([0-9.]+)\s*ms", llama_log_text)
 
-    prefill_time_ms = float(prefill_matches[-1][0]) if prefill_matches else ""
+    prefill_time_ms = float(prefill_matches[-1][0]) if prefill_matches else 0.0
     prefill_cached_tokens = int(checkpoint_matches[-1]) if checkpoint_matches else 0
-    prefill_effective_tokens = int(prefill_matches[-1][1]) if prefill_matches else ""
+    prefill_effective_tokens = int(prefill_matches[-1][1]) if prefill_matches else 0
     prefill_tokens = prefill_cached_tokens + prefill_effective_tokens
-    decode_time_ms = float(decode_matches[-1][0]) if decode_matches else ""
-    decode_tokens = int(decode_matches[-1][1]) if decode_matches else ""
-    llm_time_ms = float(total_matches[-1]) if total_matches else ""
+    decode_time_ms = float(decode_matches[-1][0]) if decode_matches else 0.0
+    decode_tokens = int(decode_matches[-1][1]) if decode_matches else 0
+    llm_time_ms = float(total_matches[-1]) if total_matches else 0.0
 
     return (
         prefill_time_ms,
@@ -109,6 +111,7 @@ class TimingRecorder:
                 "observation_chars": 0,
                 "query_encode_time_ms": 0,
                 "query_topk_time_ms": 0,
+                "query_search_time_ms": 0,
                 "load_text_time_ms": 0,
                 "corpus_size": "",
             }
@@ -122,12 +125,14 @@ class TimingRecorder:
         self,
         query_encode_time_ms=0,
         query_topk_time_ms=0,
+        query_search_time_ms=0,
         load_text_time_ms=0,
         corpus_size="",
     ):
         self.retrieval_timing = {
             "query_encode_time_ms": query_encode_time_ms,
             "query_topk_time_ms": query_topk_time_ms,
+            "query_search_time_ms": query_search_time_ms,
             "load_text_time_ms": load_text_time_ms,
             "corpus_size": corpus_size,
         }
@@ -152,6 +157,7 @@ class TimingRecorder:
         llm_total_time_ms = sum(step["llm_time_ms"] for step in self.steps)
         query_encode_total_time_ms = sum(step["query_encode_time_ms"] for step in self.steps)
         query_topk_total_time_ms = sum(step["query_topk_time_ms"] for step in self.steps)
+        query_search_total_time_ms = sum(step["query_search_time_ms"] for step in self.steps)
         load_text_total_time_ms = sum(step["load_text_time_ms"] for step in self.steps)
         pertask_time_ms = (time.perf_counter() - self.task_start_time) * 1000
         for step in self.steps:
@@ -161,6 +167,7 @@ class TimingRecorder:
             step["llm_total_time_ms"] = llm_total_time_ms
             step["query_encode_total_time_ms"] = query_encode_total_time_ms
             step["query_topk_total_time_ms"] = query_topk_total_time_ms
+            step["query_search_total_time_ms"] = query_search_total_time_ms
             step["load_text_total_time_ms"] = load_text_total_time_ms
             step["pertask_time_ms"] = pertask_time_ms
 
