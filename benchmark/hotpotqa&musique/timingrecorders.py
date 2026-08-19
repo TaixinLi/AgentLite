@@ -20,9 +20,8 @@ FIELDS = [
     "query_chars",
     "observation_chars",
     "query_encode_time_ms",
-    "query_topk_time_ms",
     "query_search_time_ms",
-    "load_text_time_ms",
+    "query_load_text_time_ms",
     "corpus_size",
     "perstep_time_ms",
     "prefill_total_time_ms",
@@ -30,9 +29,8 @@ FIELDS = [
     "tool_total_time_ms",
     "llm_total_time_ms",
     "query_encode_total_time_ms",
-    "query_topk_total_time_ms",
     "query_search_total_time_ms",
-    "load_text_total_time_ms",
+    "query_load_text_total_time_ms",
     "pertask_time_ms",
 ]
 
@@ -110,9 +108,8 @@ class TimingRecorder:
                 "query_chars": 0,
                 "observation_chars": 0,
                 "query_encode_time_ms": 0,
-                "query_topk_time_ms": 0,
                 "query_search_time_ms": 0,
-                "load_text_time_ms": 0,
+                "query_load_text_time_ms": 0,
                 "corpus_size": "",
             }
         )
@@ -124,16 +121,14 @@ class TimingRecorder:
     def record_retrieval_timing(
         self,
         query_encode_time_ms=0,
-        query_topk_time_ms=0,
         query_search_time_ms=0,
-        load_text_time_ms=0,
+        query_load_text_time_ms=0,
         corpus_size="",
     ):
         self.retrieval_timing = {
             "query_encode_time_ms": query_encode_time_ms,
-            "query_topk_time_ms": query_topk_time_ms,
             "query_search_time_ms": query_search_time_ms,
-            "load_text_time_ms": load_text_time_ms,
+            "query_load_text_time_ms": query_load_text_time_ms,
             "corpus_size": corpus_size,
         }
     
@@ -156,9 +151,8 @@ class TimingRecorder:
         tool_total_time_ms = sum(step["tool_time_ms"] for step in self.steps)
         llm_total_time_ms = sum(step["llm_time_ms"] for step in self.steps)
         query_encode_total_time_ms = sum(step["query_encode_time_ms"] for step in self.steps)
-        query_topk_total_time_ms = sum(step["query_topk_time_ms"] for step in self.steps)
         query_search_total_time_ms = sum(step["query_search_time_ms"] for step in self.steps)
-        load_text_total_time_ms = sum(step["load_text_time_ms"] for step in self.steps)
+        query_load_text_total_time_ms = sum(step["query_load_text_time_ms"] for step in self.steps)
         pertask_time_ms = (time.perf_counter() - self.task_start_time) * 1000
         for step in self.steps:
             step["prefill_total_time_ms"] = prefill_total_time_ms
@@ -166,9 +160,8 @@ class TimingRecorder:
             step["tool_total_time_ms"] = tool_total_time_ms
             step["llm_total_time_ms"] = llm_total_time_ms
             step["query_encode_total_time_ms"] = query_encode_total_time_ms
-            step["query_topk_total_time_ms"] = query_topk_total_time_ms
             step["query_search_total_time_ms"] = query_search_total_time_ms
-            step["load_text_total_time_ms"] = load_text_total_time_ms
+            step["query_load_text_total_time_ms"] = query_load_text_total_time_ms
             step["pertask_time_ms"] = pertask_time_ms
 
 
