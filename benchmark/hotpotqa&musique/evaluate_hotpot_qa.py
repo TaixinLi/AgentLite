@@ -142,7 +142,7 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
             {
                 "llm_name": llm_name, 
                 "temperature": 0.0, 
-                "base_url": "http://127.0.0.1:8080/v1",
+                "base_url": "http://127.0.0.1:8081/v1",
                 "api_key": "EMPTY"
             }
         )

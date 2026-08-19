@@ -184,7 +184,7 @@ def finalize_outputs(persist_dir: Path, stats: dict) -> None:
     all_node_ids = []
     embedding_chunks = []
     text_cache = {}
-    metadata_path = persist_dir / "codex_node_metadata.jsonl"
+    metadata_path = persist_dir / "rag_node_metadata.jsonl"
 
     with open(metadata_path, "w", encoding="utf-8") as metadata_out:
         for shard_path in sorted(shard_dir(persist_dir).glob("shard_*.pt")):
@@ -202,10 +202,10 @@ def finalize_outputs(persist_dir: Path, stats: dict) -> None:
 
     torch.save(
         {"node_ids": all_node_ids, "embs": torch.cat(embedding_chunks, dim=0)},
-        persist_dir / "codex_vector_cache_float16.pt",
+        persist_dir / "rag_vector_cache_float16.pt",
     )
-    torch.save(text_cache, persist_dir / "codex_node_text_cache.pt")
-    with open(persist_dir / "codex_build_stats.json", "w", encoding="utf-8") as f:
+    torch.save(text_cache, persist_dir / "rag_node_text_cache.pt")
+    with open(persist_dir / "rag_build_stats.json", "w", encoding="utf-8") as f:
         json.dump(stats, f, ensure_ascii=False, indent=2)
 
 

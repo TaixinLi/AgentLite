@@ -5,9 +5,7 @@ from typing import Optional
 class RAGConfig:
     index_path: str
     embed_model: str
-    embed_dim: int
+    embed_device: str
+    embed_useddim: int
+    retrieve_ntop_k: int
     retrieve_method: str
-    context_mode: str
-    top_k: int
-    device: str
-    cache_path: Optional[str] = None
