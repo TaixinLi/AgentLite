@@ -10,14 +10,16 @@ class WikipediaSearch(BaseAction):
 
         if self.mode == "rag":
             from rag import Retriever
-            self.rag_top_k = rag_config.retrieve_ntop_k
             self.retriever = Retriever(
+                device=rag_config.device,
+                useddim=rag_config.useddim,
                 index_path=rag_config.index_path,
-                embed_model=rag_config.embed_model,
-                embed_device=rag_config.embed_device,
-                embed_useddim=rag_config.embed_useddim,
+                retrieve_model=rag_config.retrieve_model,
                 retrieve_ntop_k=rag_config.retrieve_ntop_k,
                 retrieve_method=rag_config.retrieve_method,
+                rerank_model=rag_config.rerank_model,
+                rerank_ntop_k=rag_config.rerank_ntop_k,
+                rerank_method=rag_config.rerank_method,
             )
             action_desc = "Using this API to search Wiki content using local corpus."
         
@@ -31,7 +33,7 @@ class WikipediaSearch(BaseAction):
 
     def __call__(self, query):
         if self.mode == "rag":
-            return self.retriever.format_results(query, top_k=self.rag_top_k)
+            return self.retriever.format_results(query)
         elif self.mode == "web":
             try:
                 search_results = wikipedia.search(query, results=1)

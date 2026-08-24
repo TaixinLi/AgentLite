@@ -22,6 +22,7 @@ FIELDS = [
     "query_encode_time_ms",
     "query_search_time_ms",
     "query_load_text_time_ms",
+    "query_rerank_time_ms",
     "corpus_size",
     "perstep_time_ms",
     "prefill_total_time_ms",
@@ -31,6 +32,7 @@ FIELDS = [
     "query_encode_total_time_ms",
     "query_search_total_time_ms",
     "query_load_text_total_time_ms",
+    "query_rerank_total_time_ms",
     "pertask_time_ms",
 ]
 
@@ -110,6 +112,7 @@ class TimingRecorder:
                 "query_encode_time_ms": 0,
                 "query_search_time_ms": 0,
                 "query_load_text_time_ms": 0,
+                "query_rerank_time_ms": 0,
                 "corpus_size": "",
             }
         )
@@ -123,12 +126,14 @@ class TimingRecorder:
         query_encode_time_ms=0,
         query_search_time_ms=0,
         query_load_text_time_ms=0,
+        query_rerank_time_ms=0,
         corpus_size="",
     ):
         self.retrieval_timing = {
             "query_encode_time_ms": query_encode_time_ms,
             "query_search_time_ms": query_search_time_ms,
             "query_load_text_time_ms": query_load_text_time_ms,
+            "query_rerank_time_ms": query_rerank_time_ms,
             "corpus_size": corpus_size,
         }
     
@@ -153,6 +158,7 @@ class TimingRecorder:
         query_encode_total_time_ms = sum(step["query_encode_time_ms"] for step in self.steps)
         query_search_total_time_ms = sum(step["query_search_time_ms"] for step in self.steps)
         query_load_text_total_time_ms = sum(step["query_load_text_time_ms"] for step in self.steps)
+        query_rerank_total_time_ms = sum(step["query_rerank_time_ms"] for step in self.steps)
         pertask_time_ms = (time.perf_counter() - self.task_start_time) * 1000
         for step in self.steps:
             step["prefill_total_time_ms"] = prefill_total_time_ms
@@ -162,6 +168,7 @@ class TimingRecorder:
             step["query_encode_total_time_ms"] = query_encode_total_time_ms
             step["query_search_total_time_ms"] = query_search_total_time_ms
             step["query_load_text_total_time_ms"] = query_load_text_total_time_ms
+            step["query_rerank_total_time_ms"] = query_rerank_total_time_ms
             step["pertask_time_ms"] = pertask_time_ms
 
 
