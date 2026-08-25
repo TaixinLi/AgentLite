@@ -114,7 +114,7 @@ def run_hotpot_qa_retrieval(level="easy", rag_config=None, num_tests=None):
         raise ValueError(f"Retrieval recall evaluation supports IVF, IVFPQ, and HNSW methods")
 
     ntop_k = config.retrieve_ntop_k
-    method = build_method(config.retrieve_method, config.index_path)
+    method = build_method(config.retrieve_method, config.index_path, config.retrieve_effort)
     rerank_model = config.rerank_model
     rerank_ntop_k = config.rerank_ntop_k
     rerank_method = config.rerank_method
@@ -133,15 +133,14 @@ def run_hotpot_qa_retrieval(level="easy", rag_config=None, num_tests=None):
     print(f"Index path: {config.index_path}")
     print(f"Retrieve model: {config.retrieve_model}")
     print(f"Retrieve ntop-k: {config.retrieve_ntop_k}")
+    if config.retrieve_method.lower() in ("ivf", "ivfpq"):
+        print(f"IVF nprobe: {config.retrieve_effort}")
+    elif config.retrieve_method.lower() == "hnsw":
+        print(f"HNSW efSearch: {config.retrieve_effort}")
     print(f"Retrieve method: {config.retrieve_method}")
     print(f"Rerank model: {config.rerank_model}")
     print(f"Rerank ntop-k: {config.rerank_ntop_k}")
     print(f"Rerank method: {config.rerank_method}")
-
-    if config.retrieve_method.lower() in ("ivf", "ivfpq"):
-        print(f"IVF nprobe: {method.index.nprobe}")
-    elif config.retrieve_method.lower() == "hnsw":
-        print(f"HNSW efSearch: {method.index.hnsw.efSearch}")
 
     golden_retriever = Retriever(
         device=config.device,
@@ -149,6 +148,7 @@ def run_hotpot_qa_retrieval(level="easy", rag_config=None, num_tests=None):
         index_path=config.index_path,
         retrieve_model=config.retrieve_model,
         retrieve_ntop_k=config.retrieve_ntop_k,
+        retrieve_effort=config.retrieve_effort,
         retrieve_method="cosine",
         rerank_model=rerank_model,
         rerank_ntop_k=rerank_ntop_k,
