@@ -16,6 +16,7 @@ class WikipediaSearch(BaseAction):
                 index_path=rag_config.index_path,
                 retrieve_model=rag_config.retrieve_model,
                 retrieve_ntop_k=rag_config.retrieve_ntop_k,
+                retrieve_effort=rag_config.retrieve_effort,
                 retrieve_method=rag_config.retrieve_method,
                 rerank_model=rag_config.rerank_model,
                 rerank_ntop_k=rag_config.rerank_ntop_k,

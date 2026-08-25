@@ -100,7 +100,7 @@ class ColBERTMethod(RetrievalMethod):
         return idxs, scs
 
 
-def build_method(name: str, index_path: str) -> RetrievalMethod:
+def build_method(name: str, index_path: str, effort: int) -> RetrievalMethod:
     """Return a strategy instance. For faiss strategies (ivf/ivfpq/hnsw) this
     returns None as a placeholder; Retriever.__init__ builds the real strategy
     after loading the faiss index file (it needs the index object to construct)."""
@@ -115,11 +115,11 @@ def build_method(name: str, index_path: str) -> RetrievalMethod:
         index_path = Path(index_path) / "faiss" / f"{normalized}.index"
         index = faiss.read_index(str(index_path))
         if normalized == "ivf":
-            return IVFMethod(index)
+            return IVFMethod(index, effort)
         if normalized == "ivfpq":
-            return IVFPQMethod(index)
+            return IVFPQMethod(index, effort)
         if normalized == "hnsw":
-            return HNSWMethod(index)
+            return HNSWMethod(index, effort)
     if normalized == "colbert":
         return ColBERTMethod()
     raise ValueError(f"Unsupported retrieval method: {name}")
@@ -137,6 +137,7 @@ class Retriever:
         index_path: str,
         retrieve_model: str,
         retrieve_ntop_k: int,
+        retrieve_effort: int,
         retrieve_method: str,
         rerank_model: Optional[str] = None,
         rerank_ntop_k: Optional[int] = None,
@@ -147,7 +148,7 @@ class Retriever:
         self.index_path = Path(index_path)
         self.model= retrieve_model
         self.ntop_k = retrieve_ntop_k
-        self.method = build_method(retrieve_method, index_path)
+        self.method = build_method(retrieve_method, index_path, retrieve_effort)
         self.rerank_model = rerank_model
         self.rerank_ntop_k = rerank_ntop_k
         self.rerank_method = rerank_method

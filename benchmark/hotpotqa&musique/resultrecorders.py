@@ -14,15 +14,19 @@ FIELDS = [
     "answer",
     "response",
     "search_mode",
-    "embed_model",
-    "embed_dim",
+    "device",
+    "useddim",
     "index_path",
+    "retrieve_model",
+    "retrieve_ntop_k",
+    "retrieve_effort (nprobe/efSearch)",
     "retrieve_method",
-    "retrieve_top_k",
-    "retrieve_device",
+    "rerank_model",
+    "rerank_ntop_k",
+    "rerank_method",
     "agent_steps",
     "agent_max_steps",
-    "retrieval_turns",
+    "retrieval_steps",
     "execution",
 ]
 
@@ -66,7 +70,7 @@ class ResultRecorder:
         except TypeError:
             return ""
 
-    def _retrieval_turns(self, execution):
+    def _retrieval_steps(self, execution):
         if isinstance(execution, str):
             return ""
         try:
@@ -89,7 +93,7 @@ class ResultRecorder:
         execution,
     ):
         writeheader_flag = not os.path.exists(self.result_path)
-        with open(self.result_path, "a", newline="") as f:
+        with open(self.result_path, "a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=FIELDS)
             if writeheader_flag:
                 writer.writeheader()
@@ -106,15 +110,19 @@ class ResultRecorder:
                     "answer": answer,
                     "response": response,
                     "search_mode": self.search_mode,
-                    "embed_model": self._rag_value("embed_model"),
-                    "embed_dim": self._rag_value("embed_dim"),
+                    "device": self._rag_value("device"),
+                    "useddim": self._rag_value("useddim"),
                     "index_path": self._rag_value("index_path"),
+                    "retrieve_model": self._rag_value("retrieve_model"),
+                    "retrieve_ntop_k": self._rag_value("retrieve_ntop_k"),
+                    "retrieve_effort (nprobe/efSearch)": self._rag_value("retrieve_effort"),
                     "retrieve_method": self._rag_value("retrieve_method"),
-                    "retrieve_top_k": self._rag_value("top_k"),
-                    "retrieve_device": self._rag_value("device"),
+                    "rerank_model": self._rag_value("rerank_model"),
+                    "rerank_ntop_k": self._rag_value("rerank_ntop_k"),
+                    "rerank_method": self._rag_value("rerank_method"),
                     "agent_steps": self._agent_steps(execution),
                     "agent_max_steps": self.agent_max_steps,
-                    "retrieval_turns": self._retrieval_turns(execution),
+                    "retrieval_steps": self._retrieval_steps(execution),
                     "execution": execution,
                 }
             )

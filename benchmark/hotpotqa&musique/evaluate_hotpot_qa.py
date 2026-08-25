@@ -15,7 +15,7 @@ from tqdm import tqdm
 from resultrecorders import ResultRecorder
 from timingrecorders import TimingRecorder, TimedAction, TimedLLM, FIELDS
 from wikiesearchagents import WikiSearchAgent
-from rag import RAGConfig
+from rag import RAGConfig, Retriever, RetrievalResult, build_method
 
 
 from agentlite.actions import BaseAction, FinishAct, ThinkAct
@@ -105,6 +105,101 @@ def f1_score(prediction, ground_truth):
     return f1, precision, recall
 
 
+def run_hotpot_qa_retrieval(level="easy", rag_config=None, num_tests=None):
+    """Measure ANN recall against exact cosine retrieval on HotpotQA queries."""
+    with open(rag_config, "r") as f:
+        config = RAGConfig(**json.load(f))
+
+    if config.retrieve_method.lower() not in ("ivf", "ivfpq", "hnsw"):
+        raise ValueError(f"Retrieval recall evaluation supports IVF, IVFPQ, and HNSW methods")
+
+    ntop_k = config.retrieve_ntop_k
+    method = build_method(config.retrieve_method, config.index_path)
+    rerank_model = config.rerank_model
+    rerank_ntop_k = config.rerank_ntop_k
+    rerank_method = config.rerank_method
+    candidate_k = int(rerank_ntop_k) if rerank_method else int(ntop_k)
+
+    hotpot_data = load_hotpot_qa_data(level).reset_index(drop=True)
+    if num_tests is not None:
+        hotpot_data = hotpot_data.head(num_tests)
+    questions = hotpot_data["question"].tolist()
+
+    print("=" * 100)
+    print("HotpotQA retrieval recall evaluation")
+    print(f"Dataset level: {level}")
+    print(f"Number of queries: {len(questions)}")
+    print(f"Used dimension: {config.useddim}")
+    print(f"Index path: {config.index_path}")
+    print(f"Retrieve model: {config.retrieve_model}")
+    print(f"Retrieve ntop-k: {config.retrieve_ntop_k}")
+    print(f"Retrieve method: {config.retrieve_method}")
+    print(f"Rerank model: {config.rerank_model}")
+    print(f"Rerank ntop-k: {config.rerank_ntop_k}")
+    print(f"Rerank method: {config.rerank_method}")
+
+    if config.retrieve_method.lower() in ("ivf", "ivfpq"):
+        print(f"IVF nprobe: {method.index.nprobe}")
+    elif config.retrieve_method.lower() == "hnsw":
+        print(f"HNSW efSearch: {method.index.hnsw.efSearch}")
+
+    golden_retriever = Retriever(
+        device=config.device,
+        useddim=config.useddim,
+        index_path=config.index_path,
+        retrieve_model=config.retrieve_model,
+        retrieve_ntop_k=config.retrieve_ntop_k,
+        retrieve_method="cosine",
+        rerank_model=rerank_model,
+        rerank_ntop_k=rerank_ntop_k,
+        rerank_method=rerank_method,
+    )
+
+    recalls = []
+    exact_matches = 0
+    matched_total = 0
+    golden_total = 0
+
+    progress = tqdm(questions, desc="Testing retrieval recall")
+    for question in progress:
+        query_embedding = golden_retriever._embed_query(question)
+        golden_indices, _ = golden_retriever.method.retrieve(None, query_embedding, golden_retriever._embeddings, ntop_k)
+        tested_indices, tested_scores = method.retrieve(None, query_embedding, golden_retriever._embeddings, candidate_k)
+
+        golden_ids = {golden_retriever._node_ids[index] for index in golden_indices}
+        if rerank_method:
+            candidate_ids = [golden_retriever._node_ids[index] for index in tested_indices]
+            candidate_texts = golden_retriever._lookup_nns_texts(candidate_ids)
+            candidates = [
+                RetrievalResult(
+                    node_id=node_id,
+                    text=candidate_texts.get(node_id, ""),
+                    score=float(score),
+                    metadata={},
+                )
+                for node_id, score in zip(candidate_ids, tested_scores)
+            ]
+            reranked_results = golden_retriever._rerank(candidates, query=question, top_k=ntop_k)
+            tested_ids = {result.node_id for result in reranked_results}
+        else:
+            tested_ids = {golden_retriever._node_ids[index] for index in tested_indices}
+        matched = len(golden_ids & tested_ids)
+        recall = matched / len(golden_ids) if golden_ids else 0.0
+
+        recalls.append(recall)
+        matched_total += matched
+        golden_total += len(golden_ids)
+        exact_matches += int(golden_ids == tested_ids)
+        progress.set_postfix(mean_recall=f"{np.mean(recalls):.4f}")
+
+    mean_recall = float(np.mean(recalls))
+    print("=" * 100)
+    print(f"Recall@{ntop_k}: {mean_recall:.4f}")
+    print(f"Matched golden results: {matched_total}/{golden_total}")
+    print(f"Exact top-{ntop_k} set matches: {exact_matches}/{len(questions)}")
+    return mean_recall
+
+
 def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_arch="react", search_mode="web", rag_config=None, num_tests=None, PROMPT_DEBUG_FLAG=False, TIMING_FLAG=False):
     """
     Test the WikiSearchAgent with a specified dataset level and LLM.
@@ -188,7 +283,7 @@ def run_hotpot_qa_agent(level="easy", llm_name="gpt-3.5-turbo-16k-0613", agent_a
         result_recorder.record_result(f1=f1, acc=acc, avg_f1=avg_f1, avg_acc=avg_acc, question=test_task, answer=answer, response=response, execution=execution)
         if TIMING_FLAG:
             writeheader_flog = not os.path.exists(timing_path)
-            with open(timing_path, "a", newline="") as f:
+            with open(timing_path, "a", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=FIELDS)
                 if writeheader_flog:
                     writer.writeheader()
@@ -251,9 +346,17 @@ if __name__ == "__main__":
         action='store_true',
         help="debug flag",
     )
+    parser.add_argument(
+        "--recall",
+        action="store_true",
+        help="evaluate retrieval recall against exact cosine without running the agent",
+    )
     args = parser.parse_args()
 
-    f1, acc = run_hotpot_qa_agent(level=args.level, llm_name=args.llm, agent_arch=args.agent_arch, search_mode=args.search_mode, rag_config=args.rag_config, num_tests=args.num_tests, PROMPT_DEBUG_FLAG=args.debug, TIMING_FLAG=args.timing)
-    print(
-        f"{'+'*100}\nLLM model: {args.llm}, Dataset: {args.level}, Result: F1-Score = {f1:.4f}, Accuracy = {acc:.4f}"
-    )
+    if args.recall:
+        run_hotpot_qa_retrieval(level=args.level, rag_config=args.rag_config, num_tests=args.num_tests)
+    else:
+        f1, acc = run_hotpot_qa_agent(level=args.level, llm_name=args.llm, agent_arch=args.agent_arch, search_mode=args.search_mode, rag_config=args.rag_config, num_tests=args.num_tests, PROMPT_DEBUG_FLAG=args.debug, TIMING_FLAG=args.timing)
+        print(
+            f"{'+'*100}\nLLM model: {args.llm}, Dataset: {args.level}, Result: F1-Score = {f1:.4f}, Accuracy = {acc:.4f}"
+        )
