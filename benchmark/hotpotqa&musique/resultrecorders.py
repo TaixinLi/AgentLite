@@ -7,6 +7,8 @@ FIELDS = [
     "dataset",
     "avg_f1",
     "avg_acc",
+    "avg_agent_steps",
+    "avg_retrieval_steps",
     "num_tests",
     "f1",
     "acc",
@@ -49,6 +51,9 @@ class ResultRecorder:
         self.search_mode = search_mode
         self.rag_config = rag_config
         self.agent_max_steps = agent.max_exec_steps
+        self.recorded_results = 0
+        self.total_agent_steps = 0
+        self.total_retrieval_steps = 0
 
     def _rag_value(self, name):
         if self.search_mode != "rag" or self.rag_config is None:
@@ -92,6 +97,14 @@ class ResultRecorder:
         response,
         execution,
     ):
+        agent_steps = self._agent_steps(execution)
+        retrieval_steps = self._retrieval_steps(execution)
+        self.recorded_results += 1
+        self.total_agent_steps += agent_steps
+        self.total_retrieval_steps += retrieval_steps
+        avg_agent_steps = self.total_agent_steps / self.recorded_results
+        avg_retrieval_steps = self.total_retrieval_steps / self.recorded_results
+
         writeheader_flag = not os.path.exists(self.result_path)
         with open(self.result_path, "a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=FIELDS)
@@ -103,6 +116,8 @@ class ResultRecorder:
                     "dataset": self.dataset,
                     "avg_f1": f"{avg_f1:.4f}",
                     "avg_acc": f"{avg_acc:.4f}",
+                    "avg_agent_steps": f"{avg_agent_steps:.4f}",
+                    "avg_retrieval_steps": f"{avg_retrieval_steps:.4f}",
                     "num_tests": self.num_tests,
                     "f1": f"{f1:.4f}",
                     "acc": f"{acc:.4f}",
@@ -120,9 +135,9 @@ class ResultRecorder:
                     "rerank_model": self._rag_value("rerank_model"),
                     "rerank_ntop_k": self._rag_value("rerank_ntop_k"),
                     "rerank_method": self._rag_value("rerank_method"),
-                    "agent_steps": self._agent_steps(execution),
+                    "agent_steps": agent_steps,
                     "agent_max_steps": self.agent_max_steps,
-                    "retrieval_steps": self._retrieval_steps(execution),
+                    "retrieval_steps": retrieval_steps,
                     "execution": execution,
                 }
             )
