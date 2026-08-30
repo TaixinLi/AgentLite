@@ -146,7 +146,7 @@ def run_musique_agent(split="dev", dataset="ans", llm_name="gpt-3.5-turbo-16k-06
                 "max_tokens": 1024,
             }
         )
-    if llm_name in ["llama-3.2-3b-instruct", "qwen3.5-4b", "qwen3.5-9b", "qwen3.5-35b-a3b"]:
+    if llm_name in ["llama-3.2-3b-instruct", "qwen3.5-4b", "qwen3.5-9b", "qwen3.5-35b-a3b", "qwen3.5-122b-a10b"]:
         llm_config = LLMConfig(
             {
                 "llm_name": llm_name, 
